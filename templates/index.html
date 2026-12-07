@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CortexAI — Multi-Modal RAG &amp; Agentic AI Workspace</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36' fill='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='4' y1='4' x2='32' y2='32' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0%25' stop-color='%236366F1'/%3E%3Cstop offset='100%25' stop-color='%2322D3EE'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='36' height='36' rx='9' fill='%2309090D'/%3E%3Cpath d='M18 6L28.5 12V24L18 30L7.5 24V12L18 6Z' stroke='url(%23g)' stroke-width='1.8' stroke-linejoin='round'/%3E%3Cpath d='M18 6V18M28.5 12L18 18M7.5 12L18 18M18 30V18M28.5 24L18 18M7.5 24L18 18' stroke='url(%23g)' stroke-width='1.4' stroke-linecap='round' opacity='0.75'/%3E%3Ccircle cx='18' cy='18' r='3.6' fill='url(%23g)'/%3E%3Ccircle cx='18' cy='6' r='2.3' fill='%2322D3EE'/%3E%3Ccircle cx='28.5' cy='12' r='2.1' fill='%23818CF8'/%3E%3Ccircle cx='28.5' cy='24' r='2.1' fill='%2322D3EE'/%3E%3Ccircle cx='18' cy='30' r='2.3' fill='%236366F1'/%3E%3Ccircle cx='7.5' cy='24' r='2.1' fill='%2322D3EE'/%3E%3Ccircle cx='7.5' cy='12' r='2.1' fill='%23818CF8'/%3E%3C/svg%3E"
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    rel="stylesheet"
+  />
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css"
+  />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/common.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+</head>
+<body>
+  <!-- Ambient Background Glows -->
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-orb orb-indigo"></div>
+    <div class="ambient-orb orb-cyan"></div>
+  </div>
+
+  <div id="app-shell" class="app-shell">
+    <!-- ==================== LEFT SIDEBAR (270px) ==================== -->
+    <aside id="sidebar" class="sidebar glass-panel" aria-label="Workspace Navigation">
+      <div class="sidebar-header">
+        <a href="/" class="brand-lockup" aria-label="CortexAI Home">
+          <span class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="cortexNodeGrad" x1="4" y1="4" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#6366F1" />
+                  <stop offset="100%" stop-color="#22D3EE" />
+                </linearGradient>
+              </defs>
+              <path d="M18 6L28.5 12V24L18 30L7.5 24V12L18 6Z" stroke="url(#cortexNodeGrad)" stroke-width="1.6" stroke-linejoin="round" opacity="0.7" />
+              <path d="M18 6V18M28.5 12L18 18M7.5 12L18 18M18 30V18M28.5 24L18 18M7.5 24L18 18" stroke="url(#cortexNodeGrad)" stroke-width="1.3" stroke-linecap="round" opacity="0.6" />
+              <circle cx="18" cy="18" r="3.4" fill="url(#cortexNodeGrad)" />
+              <circle cx="18" cy="6" r="2.2" fill="#22D3EE" />
+              <circle cx="28.5" cy="12" r="2" fill="#818CF8" />
+              <circle cx="28.5" cy="24" r="2" fill="#22D3EE" />
+              <circle cx="18" cy="30" r="2.2" fill="#6366F1" />
+              <circle cx="7.5" cy="24" r="2" fill="#22D3EE" />
+              <circle cx="7.5" cy="12" r="2" fill="#818CF8" />
+            </svg>
+          </span>
+          <span class="brand-text">
+            <span class="brand-name">CortexAI</span>
+            <span class="brand-tag">RAG &amp; ML Studio</span>
+          </span>
+        </a>
+
+        <button
+          id="sidebar-collapse-btn"
+          class="icon-btn"
+          type="button"
+          title="Collapse sidebar"
+          aria-label="Collapse sidebar"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="3" />
+            <path d="M9 3v18" />
+            <path d="m15 9-3 3 3 3" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="sidebar-action">
+        <button id="new-chat-btn" class="new-chat-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          <span>New Chat</span>
+        </button>
+      </div>
+
+      <div class="sidebar-scroll">
+        <!-- LocalStorage Chat Sessions -->
+        <section class="sidebar-section" aria-labelledby="sessions-heading">
+          <div class="section-label-row">
+            <h2 id="sessions-heading" class="section-label">Chat Sessions</h2>
+            <span id="session-count-badge" class="count-pill">1</span>
+          </div>
+          <ul id="session-list" class="session-list">
+            <!-- Populated dynamically by app.js from localStorage -->
+          </ul>
+        </section>
+
+        <!-- Active Knowledge Base Files -->
+        <section class="sidebar-section" aria-labelledby="kb-heading">
+          <div class="section-label-row">
+            <h2 id="kb-heading" class="section-label">Knowledge Base</h2>
+            <span id="kb-count-badge" class="count-pill">0</span>
+          </div>
+          <div id="kb-doc-list" class="kb-doc-list">
+            <p class="kb-empty-state">
+              Upload <code>.pdf</code>, <code>.txt</code>, <code>.md</code>, <code>.csv</code>, or images to analyze in your session.
+            </p>
+          </div>
+        </section>
+        <!-- Mobile-Only Agent Mode & Theme Controls (shown <= 768px) -->
+        <section class="sidebar-section mobile-drawer-only" aria-label="Mobile Mode and Theme">
+          <div class="section-label-row">
+            <h2 class="section-label">Agent Mode</h2>
+          </div>
+          <div id="mobile-mode-list" class="mobile-mode-list" role="radiogroup" aria-label="Agent Modes">
+            <button class="mobile-mode-btn is-active" type="button" data-mode="General Assistant">
+              <span class="pill-dot"></span><span>General Assistant</span>
+            </button>
+            <button class="mobile-mode-btn" type="button" data-mode="Document RAG">
+              <span class="pill-dot"></span><span>Document RAG</span>
+            </button>
+            <button class="mobile-mode-btn" type="button" data-mode="Data Analyst">
+              <span class="pill-dot"></span><span>Data Analyst</span>
+            </button>
+            <button class="mobile-mode-btn" type="button" data-mode="Code Architect">
+              <span class="pill-dot"></span><span>Code Architect</span>
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <div class="sidebar-footer">
+        <button id="mobile-theme-btn" class="settings-trigger-btn mobile-drawer-only mobile-theme-btn" type="button">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+          <span id="mobile-theme-label">Switch to Light Mode</span>
+        </button>
+
+        <button id="api-settings-btn" class="settings-trigger-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.72 0-1.25.4-1.51 1z" />
+          </svg>
+          <span>API Settings</span>
+          <span id="api-status-dot" class="status-dot" title="Local NLP Ready"></span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- ==================== MAIN CHAT CANVAS ==================== -->
+    <main id="main-canvas" class="main-canvas">
+      <!-- Glassmorphic Drag-and-Drop Overlay -->
+      <div id="drop-overlay" class="drop-overlay" hidden aria-hidden="true">
+        <div class="drop-overlay-card glass-panel">
+          <div class="drop-overlay-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+          </div>
+          <h3 class="drop-overlay-title">Drop PDF, TXT, MD, CSV, or Images</h3>
+          <p class="drop-overlay-sub">Files up to 10 MB are indexed or attached immediately</p>
+        </div>
+      </div>
+
+      <!-- Top Bar -->
+      <header class="topbar glass-panel">
+        <div class="topbar-left">
+          <button
+            id="sidebar-open-btn"
+            class="icon-btn mobile-and-collapsed-only"
+            type="button"
+            title="Open sidebar"
+            aria-label="Open sidebar"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+
+          <!-- Minimal Mobile Header Brand + Active Mode Badge (shown <= 768px) -->
+          <div class="mobile-topbar-brand">
+            <span class="mobile-topbar-logo" aria-hidden="true">
+              <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M18 6L28.5 12V24L18 30L7.5 24V12L18 6Z" stroke="#22D3EE" stroke-width="1.8" stroke-linejoin="round" opacity="0.8" />
+                <circle cx="18" cy="18" r="3.6" fill="#6366F1" />
+                <circle cx="18" cy="6" r="2.2" fill="#22D3EE" />
+              </svg>
+            </span>
+            <span class="mobile-topbar-title">CortexAI</span>
+            <span id="mobile-active-mode-badge" class="mobile-mode-badge">General Assistant</span>
+          </div>
+
+          <nav class="mode-pills" aria-label="Agent Modes" role="tablist">
+            <button
+              class="mode-pill is-active"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              data-mode="General Assistant"
+            >
+              <span class="pill-dot"></span>
+              <span>General Assistant</span>
+            </button>
+            <button
+              class="mode-pill"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-mode="Document RAG"
+            >
+              <span class="pill-dot"></span>
+              <span>Document RAG</span>
+            </button>
+            <button
+              class="mode-pill"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-mode="Data Analyst"
+            >
+              <span class="pill-dot"></span>
+              <span>Data Analyst</span>
+            </button>
+            <button
+              class="mode-pill"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-mode="Code Architect"
+            >
+              <span class="pill-dot"></span>
+              <span>Code Architect</span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="topbar-right">
+          <span id="engine-indicator" class="engine-badge" title="Active Inference Engine">
+            Local NLP
+          </span>
+          <button
+            id="theme-toggle-btn"
+            class="icon-btn theme-toggle-btn"
+            type="button"
+            title="Toggle light/dark theme"
+            aria-label="Toggle light/dark theme"
+          >
+            <!-- Sun Icon (shown in dark mode) -->
+            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            <!-- Moon Icon (shown in light mode) -->
+            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Workspace Feed Area -->
+      <div id="workspace-scroll" class="workspace-scroll">
+        <!-- Centered Welcome Screen -->
+        <section id="welcome-screen" class="welcome-screen" aria-label="Welcome">
+          <div class="welcome-hero">
+            <div class="welcome-logo" aria-hidden="true">
+              <svg viewBox="0 0 56 56" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="heroNodeGrad" x1="6" y1="6" x2="50" y2="50" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#6366F1" />
+                    <stop offset="100%" stop-color="#22D3EE" />
+                  </linearGradient>
+                </defs>
+                <path d="M28 8L45.3 18V38L28 48L10.7 38V18L28 8Z" stroke="url(#heroNodeGrad)" stroke-width="1.6" opacity="0.65" />
+                <path d="M28 8V28M45.3 18L28 28M10.7 18L28 28M28 48V28M45.3 38L28 28M10.7 38L28 28" stroke="url(#heroNodeGrad)" stroke-width="1.4" opacity="0.55" />
+                <circle cx="28" cy="28" r="5" fill="url(#heroNodeGrad)" />
+                <circle cx="28" cy="8" r="3" fill="#22D3EE" />
+                <circle cx="45.3" cy="18" r="2.8" fill="#818CF8" />
+                <circle cx="45.3" cy="38" r="2.8" fill="#22D3EE" />
+                <circle cx="28" cy="48" r="3" fill="#6366F1" />
+                <circle cx="10.7" cy="38" r="2.8" fill="#22D3EE" />
+                <circle cx="10.7" cy="18" r="2.8" fill="#818CF8" />
+              </svg>
+            </div>
+            <h1 class="welcome-title">CortexAI Studio</h1>
+            <p class="welcome-subtitle">
+              Multi-modal semantic RAG, Vision OCR, automated tabular ML, and live reasoning.
+            </p>
+            <!-- Mode-Specific Quick-Action Chips -->
+            <div id="quick-chips" class="quick-chips" aria-label="Quick Actions"></div>
+          </div>
+
+          <div id="starter-grid" class="starter-grid">
+            <button
+              class="starter-card glass-card"
+              type="button"
+              data-mode="General Assistant"
+              data-prompt="What is today's date, day, and current time?"
+            >
+              <span class="starter-badge">General Assistant</span>
+              <span class="starter-title">Real-Time Awareness</span>
+              <span class="starter-desc">Check live date, day, and time or ask quick general knowledge questions.</span>
+            </button>
+
+            <button
+              class="starter-card glass-card"
+              type="button"
+              data-mode="General Assistant"
+              data-prompt="A bat and a ball cost $1.10 total. The bat costs $1.00 more than the ball. How much does the ball cost?"
+            >
+              <span class="starter-badge">General Assistant</span>
+              <span class="starter-title">Solve Logic Puzzles</span>
+              <span class="starter-desc">Reason cleanly through tricky word problems, math, and multi-turn follow-ups.</span>
+            </button>
+
+            <button
+              class="starter-card glass-card"
+              type="button"
+              data-mode="General Assistant"
+              data-prompt="Explain how TF-IDF cosine similarity compares to dense embeddings in 3 concise points."
+            >
+              <span class="starter-badge">General Assistant</span>
+              <span class="starter-title">Crisp Explanations</span>
+              <span class="starter-desc">Get clear, structured breakdowns without robotic filler or fluff.</span>
+            </button>
+
+            <button
+              class="starter-card glass-card"
+              type="button"
+              data-mode="General Assistant"
+              data-prompt="What can CortexAI do across Document RAG, Data Analyst, and Code Architect modes?"
+            >
+              <span class="starter-badge">General Assistant</span>
+              <span class="starter-title">Explore Modes</span>
+              <span class="starter-desc">Combine grounded PDF/MD retrieval, CSV ML profiling, and clean code generation.</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Chat Message Feed -->
+        <section id="chat-feed" class="chat-feed" aria-live="polite" aria-label="Conversation">
+          <!-- Populated dynamically by app.js -->
+        </section>
+      </div>
+
+      <!-- Floating Glass Composer Bar -->
+      <div class="composer-dock">
+        <!-- Removable Image Thumbnail Preview Badge -->
+        <div id="image-preview-bar" class="image-preview-bar" hidden>
+          <div class="image-preview-badge glass-panel">
+            <img id="image-preview-thumb" class="image-preview-thumb" alt="Selected image preview" />
+            <div class="image-preview-meta">
+              <span id="image-preview-name" class="image-preview-name">image.png</span>
+              <span id="image-preview-size" class="image-preview-size">Vision OCR Ready</span>
+            </div>
+            <button
+              id="image-preview-remove"
+              class="image-preview-remove"
+              type="button"
+              title="Remove attached image"
+              aria-label="Remove attached image"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <form id="chat-form" class="composer-bar glass-panel" autocomplete="off">
+          <input
+            id="file-input"
+            type="file"
+            accept=".pdf,.txt,.md,.csv,.png,.jpg,.jpeg,.webp"
+            hidden
+          />
+
+          <button
+            id="upload-btn"
+            class="composer-icon-btn"
+            type="button"
+            title="Upload PDF, TXT, MD, CSV, or Image (max 10 MB)"
+            aria-label="Upload file or image"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+
+          <textarea
+            id="chat-input"
+            class="composer-textarea"
+            rows="1"
+            placeholder="Ask CortexAI anything, query uploaded docs, or drop an image..."
+            aria-label="Message input"
+          ></textarea>
+
+          <button
+            id="mic-btn"
+            class="composer-icon-btn mic-btn"
+            type="button"
+            title="Voice input"
+            aria-label="Voice input"
+          >
+            <span class="mic-wave-ring" aria-hidden="true"></span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="2" width="6" height="12" rx="3" />
+              <path d="M5 10a7 7 0 0 0 14 0" />
+              <path d="M12 17v5M8 22h8" />
+            </svg>
+          </button>
+
+          <button
+            id="send-btn"
+            class="send-btn"
+            type="submit"
+            title="Send message"
+            aria-label="Send message"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12h14" />
+              <path d="m13 6 6 6-6 6" />
+            </svg>
+          </button>
+        </form>
+        <p class="composer-hint">
+          Drag &amp; drop or upload <code>.pdf</code>, <code>.txt</code>, <code>.md</code>, <code>.csv</code>, <code>.png</code>, <code>.jpg</code>, <code>.webp</code> &bull; <kbd>Enter</kbd> to send
+        </p>
+      </div>
+    </main>
+  </div>
+
+  <!-- Mobile Sidebar Backdrop -->
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+  <!-- Floating Chat Session Action Menu (3-Dots / Long-Press) -->
+  <div id="session-context-menu" class="session-context-menu glass-panel" hidden role="menu">
+    <button id="ctx-rename-btn" class="ctx-menu-item" type="button" role="menuitem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 20h9" />
+        <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z" />
+      </svg>
+      <span>Rename</span>
+    </button>
+    <button id="ctx-pin-btn" class="ctx-menu-item" type="button" role="menuitem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 17v5" />
+        <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+      </svg>
+      <span id="ctx-pin-label">Pin Session</span>
+    </button>
+    <button id="ctx-export-btn" class="ctx-menu-item" type="button" role="menuitem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+        <polyline points="7 10 12 15 17 10" />
+        <line x1="12" y1="15" x2="12" y2="3" />
+      </svg>
+      <span>Save / Export (.md)</span>
+    </button>
+    <button id="ctx-delete-btn" class="ctx-menu-item is-danger" type="button" role="menuitem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="3 6 5 6 21 6" />
+        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+        <path d="M10 11v6M14 11v6" />
+      </svg>
+      <span>Delete</span>
+    </button>
+  </div>
+
+  <!-- ==================== DUAL-SLOT API SETTINGS MODAL ==================== -->
+  <div id="settings-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card modal-card-wide glass-panel">
+      <div class="modal-header">
+        <div>
+          <h2 id="settings-title" class="modal-title">API &amp; Failover Settings</h2>
+          <p class="modal-subtitle">Stored locally in your browser. Primary runs first; Backup triggers automatically on rate limit or timeout.</p>
+        </div>
+        <button id="settings-close-btn" class="icon-btn" type="button" aria-label="Close settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="settings-form" class="modal-body">
+        <!-- Slot 1: Primary -->
+        <div class="api-slot-card">
+          <div class="api-slot-head">
+            <span class="api-slot-title">Slot 1 &bull; Primary Engine</span>
+            <span id="primary-slot-status" class="slot-status-badge">Not Set</span>
+          </div>
+          <div class="api-slot-grid">
+            <label class="field-group">
+              <span class="field-label">Provider</span>
+              <select id="primary-provider-select" class="field-control">
+                <option value="auto">Auto Detect</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="groq">Groq Cloud</option>
+              </select>
+            </label>
+            <label class="field-group">
+              <span class="field-label">API Key</span>
+              <div class="key-input-row">
+                <input
+                  id="primary-api-key-input"
+                  class="field-control"
+                  type="password"
+                  placeholder="AIza... or gsk_..."
+                  autocomplete="off"
+                />
+                <button id="primary-eye-btn" class="slot-icon-btn" type="button" title="Show/Hide key" aria-label="Toggle primary key visibility">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                </button>
+                <button id="primary-clear-btn" class="slot-clear-btn" type="button">Clear</button>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Slot 2: Backup -->
+        <div class="api-slot-card">
+          <div class="api-slot-head">
+            <span class="api-slot-title">Slot 2 &bull; Backup Failover</span>
+            <span id="backup-slot-status" class="slot-status-badge">Not Set</span>
+          </div>
+          <div class="api-slot-grid">
+            <label class="field-group">
+              <span class="field-label">Provider</span>
+              <select id="backup-provider-select" class="field-control">
+                <option value="auto">Auto Detect</option>
+                <option value="groq">Groq Cloud</option>
+                <option value="gemini">Google Gemini</option>
+              </select>
+            </label>
+            <label class="field-group">
+              <span class="field-label">API Key (Optional)</span>
+              <div class="key-input-row">
+                <input
+                  id="backup-api-key-input"
+                  class="field-control"
+                  type="password"
+                  placeholder="Optional failover key..."
+                  autocomplete="off"
+                />
+                <button id="backup-eye-btn" class="slot-icon-btn" type="button" title="Show/Hide key" aria-label="Toggle backup key visibility">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                </button>
+                <button id="backup-clear-btn" class="slot-clear-btn" type="button">Clear</button>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button id="clear-all-keys-btn" class="btn-secondary" type="button">Clear Both</button>
+          <button class="btn-primary" type="submit">Save Settings</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+</body>
+</html>

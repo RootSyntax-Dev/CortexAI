@@ -1,4 +1,19 @@
+# Virtual environments
+venv/
 .venv/
+
+# Python cache
 __pycache__/
-*.pyc
-temp_voice.wav
+*.py[cod]
+*$py.class
+
+# Environment & IDE
+.env
+.vscode/
+
+# Temporary & uploaded files
+uploads/
+tmp/
+temp/
+*.tmp
+temp_*

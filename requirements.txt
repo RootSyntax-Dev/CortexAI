@@ -1,9 +1,8 @@
-pyttsx3
-SpeechRecognition
-pywhatkit
-wikipedia
-pyjokes
-psutil
-sounddevice
+flask
+gunicorn
+requests
+scikit-learn
 numpy
-wavio
+pandas
+pypdf
+python-dotenv
