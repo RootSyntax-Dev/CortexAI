@@ -2,7 +2,7 @@
 
 CortexAI is a lightweight, full-stack AI workspace combining TF-IDF semantic document retrieval, automated tabular ML profiling, Chart.js visualizations, and hybrid LLM / local NLP synthesis inside a responsive Glassmorphism UI.
 
-> **Live Demo:** [https://cortexai.onrender.com](https://cortexai.onrender.com)
+> **Live Demo:** [https://cortexai.onrender.com](https://cortexai-3332.onrender.com/)
 
 ## Key Features
 
