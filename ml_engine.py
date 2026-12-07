@@ -16,6 +16,7 @@ import io
 import math
 import operator
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Tuple, Union
 
@@ -1256,4 +1257,63 @@ def generate_offline_code_snippet(query: str) -> Optional[str]:
             "```\n"
             "Checks divisibility up to `sqrt(n)` in $O(\\sqrt{n})$ time."
         )
+    return None
+
+
+_IST_TZ = timezone(timedelta(hours=5, minutes=30), name="IST")
+_OFFLINE_GREETING_RE = re.compile(
+    r"^(hi+|hii+|hello+|hey+|heyy+|namaste|hola|yo+|sup|hiya|"
+    r"good\s+(morning|afternoon|evening|night)|"
+    r"kaise\s+(ho|hain)|kya\s+haal(?:\s+hai)?|how\s+are\s+you)"
+    r"(\s+(bro|dude|mate|buddy|there|cortexai|ai|sir|maam|friend|all|everyone|bhai|yaar))?"
+    r"[\s!?.,]*$",
+    re.IGNORECASE,
+)
+_DATETIME_QUERY_RE = re.compile(
+    r"\b(today'?s\s+date|what\s+date|current\s+date|which\s+date|what\s+day|which\s+day|"
+    r"what\s+time|current\s+time|time\s+now|date\s+today|day\s+today|"
+    r"aaj\s+ki\s+taa?rikh|aaj\s+ka\s+din|kitne\s+baje|samay|taa?rikh)\b",
+    re.IGNORECASE,
+)
+
+
+def get_ist_datetime_str() -> str:
+    """Return the current date, day, and time formatted cleanly in IST (UTC+05:30)."""
+    now_ist = datetime.now(_IST_TZ)
+    return now_ist.strftime("%A, %d %B %Y at %I:%M %p (IST)")
+
+
+def answer_general_offline(
+    message: str,
+    detected_lang: str = "en-IN",
+    client_datetime: Optional[str] = None,
+) -> Optional[str]:
+    """Handle conversational greetings, IST date/day/time, and math offline cleanly."""
+    cleaned = (message or "").strip()
+    if not cleaned:
+        return None
+    q_lower = cleaned.lower()
+
+    if _OFFLINE_GREETING_RE.fullmatch(q_lower):
+        is_hinglish_greeting = any(tok in q_lower for tok in ("namaste", "kaise", "kya haal", "bhai", "yaar"))
+        if detected_lang == "hi-IN" or is_hinglish_greeting:
+            if "kaise" in q_lower or "kya haal" in q_lower:
+                return "Namaste! Main bilkul theek hoon. Aaj main aapki kis tarah madad kar sakta hoon?"
+            return "Namaste! Main CortexAI hoon — bataiye aaj main aapki kaise madad kar sakta hoon?"
+        if "how are you" in q_lower:
+            return "I'm doing great and ready to help! What would you like to work on today?"
+        return "Hello! How can I help you today?"
+
+    if _DATETIME_QUERY_RE.search(q_lower):
+        now_str = (client_datetime or "").strip() or get_ist_datetime_str()
+        return f"Abhi {now_str} hai." if detected_lang == "hi-IN" else f"It is currently {now_str}."
+
+    math_answer = safe_eval_math(cleaned)
+    if math_answer is not None:
+        return (
+            f"Iska jawab `{math_answer}` hai."
+            if detected_lang == "hi-IN"
+            else f"The result is `{math_answer}`."
+        )
+
     return None

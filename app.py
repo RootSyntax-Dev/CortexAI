@@ -30,7 +30,9 @@ from werkzeug.utils import secure_filename
 from ml_engine import (
     DocumentRAGEngine,
     TabularMLEngine,
+    answer_general_offline,
     generate_offline_code_snippet,
+    get_ist_datetime_str,
     safe_eval_math,
 )
 
@@ -169,9 +171,9 @@ def _normalize_mode(raw_mode: Optional[str]) -> str:
     return VALID_MODES.get(cleaned, "General Assistant")
 
 
-def _clean_env_key(env_name: str) -> Optional[str]:
-    """Read an API key from env, ignoring blank or template placeholder values."""
-    val = (os.getenv(env_name) or "").strip()
+def _normalize_api_key(raw_val: Any) -> Optional[str]:
+    """Normalize an API key by stripping surrounding whitespace and accidental quotes."""
+    val = str(raw_val or "").strip().strip('"').strip("'").strip()
     if not val:
         return None
     lower = val.lower()
@@ -180,28 +182,39 @@ def _clean_env_key(env_name: str) -> Optional[str]:
     return val
 
 
+def _clean_env_key(env_name: str) -> Optional[str]:
+    """Read an API key from env, ignoring blank or template placeholder values."""
+    return _normalize_api_key(os.getenv(env_name))
+
+
+def _infer_provider(clean_key: Optional[str], raw_provider: Optional[str]) -> Optional[str]:
+    clean_provider = (raw_provider or "").strip().lower() or None
+    if clean_provider in ("gemini", "google"):
+        return "gemini"
+    if clean_provider == "groq":
+        return "groq"
+    if clean_key:
+        if clean_key.startswith("gsk_"):
+            return "groq"
+        return "gemini"
+    return None
+
+
 def _resolve_llm_credentials(
     payload_key: Optional[str],
     payload_provider: Optional[str],
 ) -> Tuple[Optional[str], Optional[str]]:
     """Resolve (provider, api_key) from request payload first, then environment."""
-    clean_key = (payload_key or "").strip() or None
-    clean_provider = (payload_provider or "").strip().lower() or None
+    clean_key = _normalize_api_key(payload_key)
+    inferred_prov = _infer_provider(clean_key, payload_provider)
 
     env_gemini = _clean_env_key("GEMINI_API_KEY")
     env_groq = _clean_env_key("GROQ_API_KEY")
 
-    if clean_provider in ("gemini", "google"):
+    if inferred_prov == "gemini":
         return "gemini", clean_key or env_gemini
-    if clean_provider == "groq":
+    if inferred_prov == "groq":
         return "groq", clean_key or env_groq
-
-    if clean_key:
-        if clean_key.startswith("gsk_"):
-            return "groq", clean_key
-        if clean_key.startswith("AIza"):
-            return "gemini", clean_key
-        return "gemini", clean_key
 
     if env_gemini:
         return "gemini", env_gemini
@@ -212,33 +225,45 @@ def _resolve_llm_credentials(
 
 
 def _resolve_credential_chain(payload: Dict[str, Any]) -> List[Tuple[str, str]]:
-    """Resolve ordered (provider, api_key) failover chain from primary/backup/legacy/env."""
+    """Resolve ordered credentials: primary_api_key -> backup_api_key -> api_key -> GEMINI_API_KEY -> GROQ_API_KEY."""
     chain: List[Tuple[str, str]] = []
-    seen: set[Tuple[str, str]] = set()
+    sources: List[str] = []
+    seen_keys: set[str] = set()
 
-    def _add(prov: Optional[str], key: Optional[str]) -> None:
-        if prov and key and (prov, key) not in seen:
-            seen.add((prov, key))
+    def _add(prov: Optional[str], key: Optional[str], source_label: str) -> None:
+        if prov and key and key not in seen_keys:
+            seen_keys.add(key)
             chain.append((prov, key))
+            sources.append(f"{source_label}:{prov}")
 
-    primary_key = payload.get("primary_api_key") or payload.get("api_key")
-    primary_prov = payload.get("primary_provider") or payload.get("provider")
-    p_prov, p_key = _resolve_llm_credentials(primary_key, primary_prov)
-    _add(p_prov, p_key)
+    p_key = _normalize_api_key(payload.get("primary_api_key"))
+    p_prov_raw = payload.get("primary_provider")
+    if p_key:
+        _add(_infer_provider(p_key, p_prov_raw), p_key, "primary_api_key")
 
-    backup_key = (payload.get("backup_api_key") or "").strip() or None
-    backup_prov = (payload.get("backup_provider") or "").strip().lower() or None
-    if backup_key or backup_prov:
-        b_prov, b_key = _resolve_llm_credentials(backup_key, backup_prov)
-        _add(b_prov, b_key)
+    b_key = _normalize_api_key(payload.get("backup_api_key"))
+    b_prov_raw = payload.get("backup_provider")
+    if b_key:
+        _add(_infer_provider(b_key, b_prov_raw), b_key, "backup_api_key")
 
-    # If no explicit provider restricted env fallback, allow the other configured env key as backup
-    if not (primary_key or primary_prov):
+    legacy_key = _normalize_api_key(payload.get("api_key"))
+    legacy_prov_raw = payload.get("provider")
+    if legacy_key:
+        _add(_infer_provider(legacy_key, legacy_prov_raw), legacy_key, "api_key")
+
+    if not chain:
+        explicit_prov = _infer_provider(None, p_prov_raw or legacy_prov_raw)
         env_gemini = _clean_env_key("GEMINI_API_KEY")
         env_groq = _clean_env_key("GROQ_API_KEY")
-        _add("gemini", env_gemini)
-        _add("groq", env_groq)
+        if explicit_prov == "groq":
+            _add("groq", env_groq, "env:GROQ_API_KEY")
+        elif explicit_prov == "gemini":
+            _add("gemini", env_gemini, "env:GEMINI_API_KEY")
+        else:
+            _add("gemini", env_gemini, "env:GEMINI_API_KEY")
+            _add("groq", env_groq, "env:GROQ_API_KEY")
 
+    logger.info("Resolved credential chain (%d): %s", len(chain), sources or ["local-nlp"])
     return chain
 
 
@@ -564,6 +589,7 @@ DEFAULT_GEMINI_MODELS = [
     "gemini-2.5-flash",
     "gemini-2.0-flash",
     "gemini-2.0-flash-lite",
+    "gemini-1.5-flash",
 ]
 EXCLUDED_GEMINI_MODEL_SUBSTRINGS = (
     "tts",
@@ -573,7 +599,7 @@ EXCLUDED_GEMINI_MODEL_SUBSTRINGS = (
     "audio",
     "vision-only",
 )
-GEMINI_REQUEST_TIMEOUT = (8, 8)  # strict (connect, read) seconds per attempt
+GEMINI_REQUEST_TIMEOUT = (15, 20)  # (connect, read) seconds >= 15s for Render cold starts
 GEMINI_RETRYABLE_STATUS_CODES = {400, 404, 429, 500, 503}
 GEMINI_SAFETY_SETTINGS = [
     {"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_ONLY_HIGH"},
@@ -838,9 +864,15 @@ def _call_gemini_api(
             raise RuntimeError(_redact_api_keys(str(exc))) from exc
 
         if resp.status_code in GEMINI_RETRYABLE_STATUS_CODES:
-            static_statuses.append(resp.status_code)
-            last_error_msg = _extract_gemini_error(resp)
+            err_detail = _extract_gemini_error(resp)
             _evict_cached_working_model(api_key, model)
+            if resp.status_code == 400 and (
+                "API_KEY_INVALID" in err_detail or "API key not valid" in err_detail
+            ):
+                logger.warning("Gemini API key rejected (%s).", err_detail)
+                raise RuntimeError(err_detail)
+            static_statuses.append(resp.status_code)
+            last_error_msg = err_detail
             logger.warning(
                 "Gemini model '%s' failed (%s); trying next model.",
                 model,
@@ -1121,22 +1153,18 @@ def _local_nlp_fallback(
             + f"Image `{image_data['filename']}` (`{image_data['mime_type']}`) is attached, "
             "but Vision/OCR analysis requires an active Gemini API key in settings."
         )
-    if any(p in q_lower for p in ("today's date", "todays date", "what date", "current date", "what day", "what time", "current time", "aaj ki tarikh", "aaj ki taarikh", "samay", "taarikh", "tarikh")):
-        now_str = client_datetime or datetime.now().astimezone().strftime("%A, %d %B %Y at %I:%M %p (%Z)")
-        date_msg = f"Abhi {now_str} hai." if detected_lang == "hi-IN" else f"It is currently {now_str}."
-        return _with_weather(header_note + date_msg)
+    general_reply = answer_general_offline(
+        message,
+        detected_lang=detected_lang,
+        client_datetime=client_datetime,
+    )
+    if general_reply is not None:
+        return _with_weather(header_note + general_reply)
     if weather_info:
         return header_note + weather_info["summary"]
-    math_answer = safe_eval_math(message)
-    if math_answer is not None:
+    if _is_weather_query(message, mode):
         return header_note + (
-            f"Iska jawab `{math_answer}` hai." if detected_lang == "hi-IN" else f"The result is `{math_answer}`."
-        )
-    if re.fullmatch(r"(hi|hello|hey|namaste|good\s+(morning|afternoon|evening))[!?.]*", q_lower):
-        return header_note + (
-            "Namaste! Main aapki kaise madad kar sakta hoon?"
-            if detected_lang == "hi-IN"
-            else "Hello! How can I help you today?"
+            "Live weather service is temporarily unreachable right now. Please try again in a moment."
         )
 
     parts: List[str] = []
@@ -1188,7 +1216,7 @@ def health():
 def test_key():
     """Verify a Gemini or Groq API key directly against fast chat models."""
     payload = request.get_json(silent=True) or {}
-    raw_key = str(payload.get("api_key") or "").strip()
+    raw_key = _normalize_api_key(payload.get("api_key"))
     if not raw_key:
         return jsonify({"status": "error", "ok": False, "error": "API key is empty."}), 400
 
@@ -1211,7 +1239,7 @@ def test_key():
                     "max_tokens": 8,
                     "temperature": 0,
                 },
-                timeout=(6, 6),
+                timeout=(10, 15),
             )
             if resp.status_code >= 400:
                 return jsonify(
@@ -1228,7 +1256,7 @@ def test_key():
                     "ok": True,
                     "provider": "groq",
                     "model": model,
-                    "message": f"Connected ({model})",
+                    "message": f"Connected: {model}",
                 }
             )
         except requests.exceptions.Timeout:
@@ -1246,7 +1274,7 @@ def test_key():
             )
 
     # Test Gemini against fast chat models
-    test_models = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    test_models = DEFAULT_GEMINI_MODELS
     headers = {
         "Content-Type": "application/json",
         "x-goog-api-key": resolved_key,
@@ -1260,7 +1288,7 @@ def test_key():
     for model in test_models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         try:
-            resp = requests.post(url, headers=headers, json=test_payload, timeout=(6, 6))
+            resp = requests.post(url, headers=headers, json=test_payload, timeout=(10, 15))
         except requests.exceptions.Timeout:
             last_error = f"{model} timed out"
             continue
@@ -1276,11 +1304,15 @@ def test_key():
                     "ok": True,
                     "provider": "gemini",
                     "model": model,
-                    "message": f"Connected ({model})",
+                    "message": f"Connected: {model}",
                 }
             )
 
         last_error = _extract_gemini_error(resp)
+        if resp.status_code == 400 and (
+            "API_KEY_INVALID" in last_error or "API key not valid" in last_error
+        ):
+            break
         if resp.status_code in (404, 429, 500, 503):
             continue
         break
@@ -1504,8 +1536,9 @@ def delete_document(doc_id: str):
 
 
 _CASUAL_GREETING_RE = re.compile(
-    r"^(hi|hello|hey|namaste|yo|sup|hiya|good\s+(morning|afternoon|evening|night))"
-    r"(\s+(bro|dude|mate|buddy|there|cortexai|ai|sir|maam|friend|all|everyone))?[!?.]*$",
+    r"^(hi+|hii+|hello+|hey+|heyy+|namaste|hola|yo+|sup|hiya|good\s+(morning|afternoon|evening|night)|"
+    r"kaise\s+(ho|hain)|kya\s+haal(?:\s+hai)?|how\s+are\s+you)"
+    r"(\s+(bro|dude|mate|buddy|there|cortexai|ai|sir|maam|friend|all|everyone|bhai|yaar))?[!?.]*$",
     re.IGNORECASE,
 )
 
@@ -1584,7 +1617,7 @@ def chat():
 
     client_datetime = str(payload.get("client_datetime") or "").strip()
     if not client_datetime:
-        client_datetime = datetime.now().astimezone().strftime("%A, %d %B %Y at %I:%M %p (%Z)")
+        client_datetime = get_ist_datetime_str()
 
     weather_info = None
     if _is_weather_query(message, mode):

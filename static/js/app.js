@@ -301,6 +301,13 @@
     return "Active · Gemini";
   }
 
+  function cleanApiKeyValue(raw) {
+    return String(raw || "")
+      .trim()
+      .replace(/^["']+|["']+$/g, "")
+      .trim();
+  }
+
   function loadApiSettings() {
     try {
       const rawV2 = localStorage.getItem(STORAGE_KEYS.API_SETTINGS_V2);
@@ -308,16 +315,16 @@
         const parsed = JSON.parse(rawV2);
         state.apiSettings = {
           primaryProvider: parsed.primaryProvider || "auto",
-          primaryKey: parsed.primaryKey || "",
+          primaryKey: cleanApiKeyValue(parsed.primaryKey),
           backupProvider: parsed.backupProvider || "auto",
-          backupKey: parsed.backupKey || "",
+          backupKey: cleanApiKeyValue(parsed.backupKey),
         };
       } else {
         const rawV1 = localStorage.getItem(STORAGE_KEYS.API_SETTINGS_V1);
         if (rawV1) {
           const legacy = JSON.parse(rawV1);
           state.apiSettings.primaryProvider = legacy.provider || "auto";
-          state.apiSettings.primaryKey = legacy.apiKey || "";
+          state.apiSettings.primaryKey = cleanApiKeyValue(legacy.apiKey);
         }
       }
     } catch {
@@ -332,6 +339,8 @@
   }
 
   function saveApiSettings() {
+    state.apiSettings.primaryKey = cleanApiKeyValue(state.apiSettings.primaryKey);
+    state.apiSettings.backupKey = cleanApiKeyValue(state.apiSettings.backupKey);
     localStorage.setItem(STORAGE_KEYS.API_SETTINGS_V2, JSON.stringify(state.apiSettings));
     syncApiUi();
   }
@@ -430,8 +439,8 @@
 
   async function handleTestConnection() {
     const slots = [];
-    const pKey = (els.primaryApiKeyInput.value || "").trim();
-    const bKey = (els.backupApiKeyInput.value || "").trim();
+    const pKey = cleanApiKeyValue(els.primaryApiKeyInput.value);
+    const bKey = cleanApiKeyValue(els.backupApiKeyInput.value);
     if (pKey) {
       slots.push({
         key: pKey,
@@ -1599,17 +1608,26 @@
 
   async function requestChatCompletion(message, mode, historyPayload, imagePayload = null) {
     const t0 = performance.now();
+    const pKey = cleanApiKeyValue(state.apiSettings.primaryKey);
+    const bKey = cleanApiKeyValue(state.apiSettings.backupKey);
+    const activeKey = pKey || bKey || undefined;
+    const activeProvider = pKey
+      ? state.apiSettings.primaryProvider || "auto"
+      : bKey
+        ? state.apiSettings.backupProvider || "auto"
+        : "auto";
+
     const bodyPayload = {
       message,
       mode,
       history: historyPayload,
       client_datetime: getClientDatetime(),
-      primary_api_key: state.apiSettings.primaryKey || undefined,
+      primary_api_key: pKey || undefined,
       primary_provider: state.apiSettings.primaryProvider || "auto",
-      backup_api_key: state.apiSettings.backupKey || undefined,
+      backup_api_key: bKey || undefined,
       backup_provider: state.apiSettings.backupProvider || "auto",
-      api_key: state.apiSettings.primaryKey || undefined,
-      provider: state.apiSettings.primaryProvider || "auto",
+      api_key: activeKey,
+      provider: activeProvider,
     };
 
     if (imagePayload) {
@@ -1695,6 +1713,9 @@
 
       if (assistantMsg.engine && assistantMsg.engine !== "local-nlp") {
         els.engineIndicator.textContent = assistantMsg.engine;
+      } else if (data.fallback_reason) {
+        els.engineIndicator.textContent = "Local NLP";
+        showToast(`LLM fallback: ${data.fallback_reason}`, true);
       }
 
       session.messages.push(assistantMsg);
@@ -1785,6 +1806,9 @@
 
       if (assistantMsg.engine && assistantMsg.engine !== "local-nlp") {
         els.engineIndicator.textContent = assistantMsg.engine;
+      } else if (data.fallback_reason) {
+        els.engineIndicator.textContent = "Local NLP";
+        showToast(`LLM fallback: ${data.fallback_reason}`, true);
       }
 
       session.messages.push(assistantMsg);
@@ -2026,9 +2050,9 @@
       e.preventDefault();
       state.apiSettings = {
         primaryProvider: els.primaryProviderSelect.value || "auto",
-        primaryKey: (els.primaryApiKeyInput.value || "").trim(),
+        primaryKey: cleanApiKeyValue(els.primaryApiKeyInput.value),
         backupProvider: els.backupProviderSelect.value || "auto",
-        backupKey: (els.backupApiKeyInput.value || "").trim(),
+        backupKey: cleanApiKeyValue(els.backupApiKeyInput.value),
       };
       saveApiSettings();
       closeSettingsModal();
