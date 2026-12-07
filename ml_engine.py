@@ -1270,9 +1270,14 @@ _OFFLINE_GREETING_RE = re.compile(
     re.IGNORECASE,
 )
 _DATETIME_QUERY_RE = re.compile(
-    r"\b(today'?s\s+date|what\s+date|current\s+date|which\s+date|what\s+day|which\s+day|"
-    r"what\s+time|current\s+time|time\s+now|date\s+today|day\s+today|"
-    r"aaj\s+ki\s+taa?rikh|aaj\s+ka\s+din|kitne\s+baje|samay|taa?rikh)\b",
+    r"\b("
+    r"today'?s\s+date|todays\s+date|what'?s?\s+(?:is\s+)?(?:the\s+)?(?:date|day|time)|"
+    r"current\s+(?:date|time)|time\s+(?:and\s+)?date|date\s+(?:and\s+)?time|"
+    r"(?:date|time|day)\s+today|today\s+(?:date|day|time)|"
+    r"which\s+(?:date|day)|tell\s+me\s+(?:the\s+)?(?:date|time|day)|"
+    r"aaj\s+(?:ki|ka)\s+(?:taa?rikh|din|date|time|samay)|"
+    r"kitne\s+baje|samay|taa?rikh"
+    r")\b",
     re.IGNORECASE,
 )
 
@@ -1303,6 +1308,13 @@ def answer_general_offline(
         if "how are you" in q_lower:
             return "I'm doing great and ready to help! What would you like to work on today?"
         return "Hello! How can I help you today?"
+
+    if re.search(r"\b(who\s+are\s+you|what\s+are\s+you|your\s+name|tum\s+kaun\s+ho|aap\s+kaun\s+ho)\b", q_lower):
+        return (
+            "Main CortexAI hoon — aapka hybrid RAG, Data Analytics, Weather, aur Coding Assistant."
+            if detected_lang == "hi-IN"
+            else "I'm CortexAI — your hybrid RAG, Data Analytics, Weather, and Coding assistant."
+        )
 
     if _DATETIME_QUERY_RE.search(q_lower):
         now_str = (client_datetime or "").strip() or get_ist_datetime_str()

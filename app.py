@@ -586,15 +586,19 @@ def _build_context_block(
 
 
 DEFAULT_GEMINI_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.1-flash-lite",
     "gemini-2.5-flash",
     "gemini-2.0-flash",
-    "gemini-2.0-flash-lite",
-    "gemini-1.5-flash",
 ]
 EXCLUDED_GEMINI_MODEL_SUBSTRINGS = (
     "tts",
     "embedding",
     "imagen",
+    "image",
+    "nano-banana",
+    "customtools",
     "aqa",
     "audio",
     "vision-only",
@@ -799,6 +803,11 @@ def _discover_gemini_models(api_key: str, exclude: set[str]) -> List[str]:
     return discovered
 
 
+def _get_gemini_generate_url(model: str) -> str:
+    """Return the Google Generative Language API generateContent endpoint for a model."""
+    return f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+
 def _call_gemini_api(
     api_key: str,
     system_prompt: str,
@@ -842,7 +851,7 @@ def _call_gemini_api(
 
     def _try_model(model: str) -> Optional[str]:
         nonlocal last_error_msg, last_exc
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        url = _get_gemini_generate_url(model)
         try:
             resp = requests.post(
                 url,
@@ -1286,7 +1295,7 @@ def test_key():
     last_error = "Unable to connect to Gemini API."
 
     for model in test_models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        url = _get_gemini_generate_url(model)
         try:
             resp = requests.post(url, headers=headers, json=test_payload, timeout=(10, 15))
         except requests.exceptions.Timeout:
