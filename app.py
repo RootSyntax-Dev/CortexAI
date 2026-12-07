@@ -586,9 +586,10 @@ def _build_context_block(
 
 
 DEFAULT_GEMINI_MODELS = [
+    "gemini-3.5-flash",
     "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
     "gemini-flash-lite-latest",
-    "gemini-3.1-flash-lite",
     "gemini-2.5-flash",
     "gemini-2.0-flash",
 ]
@@ -603,7 +604,7 @@ EXCLUDED_GEMINI_MODEL_SUBSTRINGS = (
     "audio",
     "vision-only",
 )
-GEMINI_REQUEST_TIMEOUT = (15, 20)  # (connect, read) seconds >= 15s for Render cold starts
+GEMINI_REQUEST_TIMEOUT = (10, 15)  # (connect, read) seconds >= 15s for Render cold starts
 GEMINI_RETRYABLE_STATUS_CODES = {400, 404, 429, 500, 503}
 GEMINI_SAFETY_SETTINGS = [
     {"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_ONLY_HIGH"},
@@ -690,6 +691,11 @@ def _extract_gemini_error(resp: requests.Response) -> str:
 
     if not err_msg:
         err_msg = str(getattr(resp, "reason", "") or "Request failed").strip()
+    else:
+        first_line = err_msg.splitlines()[0].strip()
+        if len(first_line) > 160:
+            first_line = first_line[:157].rstrip() + "..."
+        err_msg = first_line or err_msg
 
     if err_reason and err_reason not in err_msg:
         formatted = f"{resp.status_code} {err_reason}: {err_msg}"
@@ -800,7 +806,20 @@ def _discover_gemini_models(api_key: str, exclude: set[str]) -> List[str]:
             continue
         discovered.append(model_id)
 
-    return discovered
+    def _model_priority(mid: str) -> Tuple[int, str]:
+        ml = mid.lower()
+        if ml.startswith("gemini-3.") and "flash" in ml and "preview" not in ml:
+            return (0, ml)
+        if ml.startswith("gemini-") and "flash" in ml and "preview" not in ml:
+            return (1, ml)
+        if ml.startswith("gemini-") and "flash" in ml:
+            return (2, ml)
+        if ml.startswith("gemini-"):
+            return (3, ml)
+        return (4, ml)
+
+    discovered.sort(key=_model_priority)
+    return discovered[:4]
 
 
 def _get_gemini_generate_url(model: str) -> str:
