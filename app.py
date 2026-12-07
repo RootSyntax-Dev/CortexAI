@@ -979,9 +979,16 @@ def _local_nlp_fallback(
 ) -> str:
     """Fast local NLP extractive synthesis fallback when no external LLM API key is active."""
     header_note = ""
-    if llm_error:
+    if llm_error and mode != "Document RAG":
         safe_err = _redact_api_keys(llm_error)
         header_note = f"_External LLM unavailable ({safe_err}); answered using Local NLP._\n\n"
+
+    def _with_weather(text: str) -> str:
+        if weather_info and weather_info.get("summary"):
+            summary = weather_info["summary"]
+            if summary not in text:
+                return f"{text}\n\n{summary}" if text else summary
+        return text
 
     if mode == "Data Analyst":
         exact_answers: List[str] = []
@@ -991,21 +998,20 @@ def _local_nlp_fallback(
             if ans:
                 exact_answers.append(ans)
         if exact_answers:
-            return header_note + "\n\n".join(exact_answers)
+            return _with_weather(header_note + "\n\n".join(exact_answers))
         body = _synthesize_data_insights(message, data_insights)
-        return header_note + body
+        return _with_weather(header_note + body)
 
     if mode == "Document RAG":
         if _CASUAL_GREETING_RE.fullmatch(message.strip()):
-            return header_note + (
+            return (
                 "Namaste! Uploaded documents ke baare mein koi bhi sawal puch sakte hain."
                 if detected_lang == "hi-IN"
                 else "Hello! Ask me anything about your uploaded documents."
             )
         if not kb.documents and not kb.datasets:
             return (
-                header_note
-                + "No documents are indexed in your session yet. Upload a `.pdf`, `.txt`, `.md`, or `.csv` "
+                "No documents are indexed in your session yet. Upload a `.pdf`, `.txt`, `.md`, or `.csv` "
                 "file to run TF-IDF semantic retrieval with page citations."
             )
         if not citations:
@@ -1015,38 +1021,16 @@ def _local_nlp_fallback(
                 or Path(c["filename"]).stem.lower() in message.lower()
             ]
             if matched_file_chunks:
-                preview_lines = [
-                    f"- **{c['citation']}**: {c['text']}"
+                return "\n".join(
+                    f"- {c['text']} [{c['filename']} (Page {c['page']})]"
                     for c in matched_file_chunks[:3]
-                ]
-                return (
-                    header_note
-                    + "**Document Overview (Filename Match):**\n"
-                    + "\n".join(preview_lines)
                 )
             return (
-                header_note
-                + "No matching passages exceeded the similarity threshold for your query across the "
-                f"{len(kb.documents)} active file(s). Try using more specific domain terms from your uploaded files."
+                "No matching passages exceeded the similarity threshold across the "
+                f"{len(kb.documents)} active file(s). Try using more specific terms from your uploaded files."
             )
 
-        synthesized = _extract_top_sentences(message, citations, limit=3)
-        is_context_fallback = all(c.get("tag") == "Context Fallback" for c in citations)
-        heading = (
-            "**Document Overview (Context Fallback — Leading Page 1 Excerpts):**"
-            if is_context_fallback
-            else "**Extractive RAG Synthesis:**"
-        )
-        parts = [heading]
-        if synthesized:
-            parts.extend(f"- {line}" for line in synthesized)
-        parts.append("\n**Ranked Source Passages:**")
-        for idx, item in enumerate(citations, start=1):
-            parts.append(
-                f"{idx}. **{item['citation']}** — Similarity: `{item['confidence']}%`\n"
-                f"   > {item['passage']}"
-            )
-        return header_note + "\n".join(parts)
+        return kb.rag.synthesize_local_answer(message, citations, limit=4)
 
     if mode == "Code Architect":
         snippet = generate_offline_code_snippet(message)
@@ -1085,22 +1069,21 @@ def _local_nlp_fallback(
     # General Assistant fallback
     q_lower = message.lower().strip()
     if image_data is not None:
-        return (
+        return _with_weather(
             header_note
             + f"Image `{image_data['filename']}` (`{image_data['mime_type']}`) is attached, "
             "but Vision/OCR analysis requires an active Gemini API key in settings."
         )
+    if any(p in q_lower for p in ("today's date", "todays date", "what date", "current date", "what day", "what time", "current time", "aaj ki tarikh", "aaj ki taarikh", "samay", "taarikh", "tarikh")):
+        now_str = client_datetime or datetime.now().astimezone().strftime("%A, %d %B %Y at %I:%M %p (%Z)")
+        date_msg = f"Abhi {now_str} hai." if detected_lang == "hi-IN" else f"It is currently {now_str}."
+        return _with_weather(header_note + date_msg)
     if weather_info:
         return header_note + weather_info["summary"]
     math_answer = safe_eval_math(message)
     if math_answer is not None:
         return header_note + (
             f"Iska jawab `{math_answer}` hai." if detected_lang == "hi-IN" else f"The result is `{math_answer}`."
-        )
-    if any(p in q_lower for p in ("today's date", "todays date", "what date", "current date", "what day", "what time", "current time", "aaj ki tarikh", "aaj ki taarikh", "samay", "taarikh", "tarikh")):
-        now_str = client_datetime or datetime.now().astimezone().strftime("%A, %d %B %Y at %I:%M %p (%Z)")
-        return header_note + (
-            f"Abhi {now_str} hai." if detected_lang == "hi-IN" else f"It is currently {now_str}."
         )
     if re.fullmatch(r"(hi|hello|hey|namaste|good\s+(morning|afternoon|evening))[!?.]*", q_lower):
         return header_note + (
@@ -1133,7 +1116,7 @@ def _local_nlp_fallback(
             "- Provide a `GEMINI_API_KEY` or `GROQ_API_KEY` (via `.env` or UI settings) to enable full generative LLM synthesis."
         )
 
-    return header_note + "\n\n".join(parts)
+    return _with_weather(header_note + "\n\n".join(parts))
 
 
 @app.errorhandler(RequestEntityTooLarge)

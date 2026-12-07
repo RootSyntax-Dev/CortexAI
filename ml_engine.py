@@ -254,6 +254,56 @@ class DocumentRAGEngine:
         ]
         return "\n\n".join(blocks)
 
+    def synthesize_local_answer(
+        self,
+        query: str,
+        results: List[Dict[str, Any]],
+        limit: int = 4,
+    ) -> str:
+        """Synthesize clean, concise bullet points with [Filename (Page X)] citations."""
+        if not results:
+            return ""
+
+        query_tokens = {
+            tok
+            for tok in re.findall(r"[a-z0-9]{2,}", (query or "").lower())
+            if tok not in self._STOP_TERMS
+        }
+
+        scored: List[Tuple[float, str]] = []
+        for item in results:
+            base_cite = f"{item['filename']} (Page {item['page']})"
+            base_conf = float(item.get("confidence", 0.0)) / 100.0
+            sentences = [
+                s.strip()
+                for s in re.split(r"(?<=[.!?])\s+", item["passage"])
+                if len(s.strip()) >= 15
+            ]
+            if not sentences:
+                snippet = item["passage"].strip()
+                if len(snippet) > 220:
+                    snippet = snippet[:217].rstrip() + "..."
+                scored.append((base_conf, f"- {snippet} [{base_cite}]"))
+                continue
+
+            for sent in sentences:
+                sent_tokens = set(re.findall(r"[a-z0-9]{2,}", sent.lower()))
+                overlap = len(query_tokens & sent_tokens)
+                score = overlap + base_conf
+                scored.append((score, f"- {sent} [{base_cite}]"))
+
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        seen: set[str] = set()
+        bullets: List[str] = []
+        for _, bullet in scored:
+            if bullet not in seen:
+                seen.add(bullet)
+                bullets.append(bullet)
+            if len(bullets) >= limit:
+                break
+
+        return "\n".join(bullets)
+
     def _fit_index(self) -> None:
         """Fit the TF-IDF matrix across all currently stored chunks."""
         if not self.chunks:
