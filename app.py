@@ -169,6 +169,17 @@ def _normalize_mode(raw_mode: Optional[str]) -> str:
     return VALID_MODES.get(cleaned, "General Assistant")
 
 
+def _clean_env_key(env_name: str) -> Optional[str]:
+    """Read an API key from env, ignoring blank or template placeholder values."""
+    val = (os.getenv(env_name) or "").strip()
+    if not val:
+        return None
+    lower = val.lower()
+    if lower.startswith("your_") or lower.endswith("_here") or "placeholder" in lower:
+        return None
+    return val
+
+
 def _resolve_llm_credentials(
     payload_key: Optional[str],
     payload_provider: Optional[str],
@@ -177,8 +188,8 @@ def _resolve_llm_credentials(
     clean_key = (payload_key or "").strip() or None
     clean_provider = (payload_provider or "").strip().lower() or None
 
-    env_gemini = (os.getenv("GEMINI_API_KEY") or "").strip() or None
-    env_groq = (os.getenv("GROQ_API_KEY") or "").strip() or None
+    env_gemini = _clean_env_key("GEMINI_API_KEY")
+    env_groq = _clean_env_key("GROQ_API_KEY")
 
     if clean_provider in ("gemini", "google"):
         return "gemini", clean_key or env_gemini
@@ -223,8 +234,8 @@ def _resolve_credential_chain(payload: Dict[str, Any]) -> List[Tuple[str, str]]:
 
     # If no explicit provider restricted env fallback, allow the other configured env key as backup
     if not (primary_key or primary_prov):
-        env_gemini = (os.getenv("GEMINI_API_KEY") or "").strip() or None
-        env_groq = (os.getenv("GROQ_API_KEY") or "").strip() or None
+        env_gemini = _clean_env_key("GEMINI_API_KEY")
+        env_groq = _clean_env_key("GROQ_API_KEY")
         _add("gemini", env_gemini)
         _add("groq", env_groq)
 
