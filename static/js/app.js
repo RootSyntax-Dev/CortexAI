@@ -99,6 +99,7 @@
     pendingImage: null,
     dragCounter: 0,
     suppressNextSessionClick: false,
+    directGeminiModelCache: {},
     apiSettings: {
       primaryProvider: "auto",
       primaryKey: "",
@@ -402,12 +403,126 @@
     inputEl.type = inputEl.type === "password" ? "text" : "password";
   }
 
+  function detectSlotProvider(provider, key) {
+    const cleanKey = cleanApiKeyValue(key);
+    const prov = String(provider || "auto").toLowerCase();
+    if (prov === "groq" || (prov === "auto" && cleanKey.startsWith("gsk_"))) {
+      return "groq";
+    }
+    return cleanKey ? "gemini" : null;
+  }
+
+  function extractGeminiBrowserError(payload, status) {
+    const errObj = payload?.error || {};
+    let msg = String(errObj.message || "").trim();
+    const details = Array.isArray(errObj.details) ? errObj.details : [];
+    const reason = String(details[0]?.reason || errObj.status || "").trim();
+    if (!msg) {
+      msg = status === 429 ? "Quota Exceeded" : "Request failed";
+    } else {
+      const firstLine = msg.split(/\r?\n/)[0].trim();
+      msg = firstLine.length > 160 ? `${firstLine.slice(0, 157)}...` : firstLine;
+    }
+    return reason && !msg.includes(reason) ? `${status} ${reason}: ${msg}` : `${status}: ${msg}`;
+  }
+
+  async function callGeminiDirectInBrowser(apiKey, llmContext) {
+    const cleanKey = cleanApiKeyValue(apiKey);
+    const cacheKey = cleanKey.slice(0, 14);
+    const cachedModel = state.directGeminiModelCache[cacheKey];
+    const baseModels =
+      Array.isArray(llmContext?.candidate_models) && llmContext.candidate_models.length
+        ? llmContext.candidate_models
+        : ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.0-flash"];
+
+    const models = [];
+    [cachedModel, ...baseModels].forEach((m) => {
+      if (m && !models.includes(m)) models.push(m);
+    });
+
+    const bodyObj = {
+      contents: llmContext.contents,
+      generationConfig: llmContext.generationConfig || { temperature: 0.4, maxOutputTokens: 1024 },
+    };
+    if (Array.isArray(llmContext.safetySettings) && llmContext.safetySettings.length) {
+      bodyObj.safetySettings = llmContext.safetySettings;
+    }
+
+    let lastError = "Unable to reach Gemini API.";
+    for (const model of models) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+      try {
+        const resp = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(bodyObj),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok) {
+          const parts = data?.candidates?.[0]?.content?.parts || [];
+          const text = parts.map((p) => p.text || "").join("").trim();
+          if (!text) {
+            lastError = `${model} returned an empty response.`;
+            continue;
+          }
+          state.directGeminiModelCache[cacheKey] = model;
+          return { ok: true, model, text };
+        }
+        lastError = extractGeminiBrowserError(data, resp.status);
+        delete state.directGeminiModelCache[cacheKey];
+        if (
+          resp.status === 400 &&
+          (lastError.includes("API_KEY_INVALID") ||
+            lastError.includes("API key not valid") ||
+            lastError.includes("FAILED_PRECONDITION") ||
+            lastError.toLowerCase().includes("location is not supported"))
+        ) {
+          break;
+        }
+        if ([404, 429, 500, 503].includes(resp.status)) {
+          continue;
+        }
+        break;
+      } catch (err) {
+        delete state.directGeminiModelCache[cacheKey];
+        lastError = err?.message || "Network error contacting Gemini API.";
+      }
+    }
+    return { ok: false, error: lastError };
+  }
+
   async function testApiSlot(apiKey, provider, badgeEl, slotName) {
+    const cleanKey = cleanApiKeyValue(apiKey);
+    const detectedProv = detectSlotProvider(provider, cleanKey);
+
+    if (detectedProv === "gemini") {
+      const directRes = await callGeminiDirectInBrowser(cleanKey, {
+        contents: [{ role: "user", parts: [{ text: "Reply OK" }] }],
+        candidate_models: ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.0-flash"],
+        generationConfig: { maxOutputTokens: 8, temperature: 0 },
+      });
+      if (directRes.ok) {
+        const badgeText = `Connected: ${directRes.model}`;
+        if (badgeEl) {
+          badgeEl.textContent = badgeText;
+          badgeEl.classList.remove("is-active", "is-error");
+          badgeEl.classList.add("is-connected");
+        }
+        return { ok: true, line: `${slotName}: ${badgeText}` };
+      }
+      if (badgeEl) {
+        badgeEl.textContent = "Failed";
+        badgeEl.classList.remove("is-active", "is-connected");
+        badgeEl.classList.add("is-error");
+      }
+      return { ok: false, line: `${slotName}: ${directRes.error}` };
+    }
+
     try {
       const resp = await fetch("/api/test-key", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ api_key: apiKey, provider: provider || "auto" }),
+        body: JSON.stringify({ api_key: cleanKey, provider: provider || "auto" }),
       });
       const data = await resp.json().catch(() => ({}));
       if (resp.ok && data.ok) {
@@ -1610,6 +1725,85 @@
     const t0 = performance.now();
     const pKey = cleanApiKeyValue(state.apiSettings.primaryKey);
     const bKey = cleanApiKeyValue(state.apiSettings.backupKey);
+    const pProv = detectSlotProvider(state.apiSettings.primaryProvider, pKey);
+    const bProv = detectSlotProvider(state.apiSettings.backupProvider, bKey);
+
+    const userSlots = [];
+    if (pKey && pProv) userSlots.push({ prov: pProv, key: pKey, rawProv: state.apiSettings.primaryProvider || "auto" });
+    if (bKey && bProv) userSlots.push({ prov: bProv, key: bKey, rawProv: state.apiSettings.backupProvider || "auto" });
+
+    const hasBrowserGeminiKey = userSlots.some((s) => s.prov === "gemini");
+
+    const buildBasePayload = (extra = {}) => {
+      const payload = {
+        message,
+        mode,
+        history: historyPayload,
+        client_datetime: getClientDatetime(),
+        ...extra,
+      };
+      if (imagePayload) {
+        payload.image = {
+          mime_type: imagePayload.mime_type,
+          data_base64: imagePayload.data_base64,
+          filename: imagePayload.filename,
+        };
+      }
+      return payload;
+    };
+
+    if (hasBrowserGeminiKey) {
+      // Prepare RAG citations, CSV charts, Live Weather, and Gemini contents cleanly on backend,
+      // then execute Gemini directly from the user's browser (bypassing Render server geo-blocks).
+      const resp = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildBasePayload({ client_direct_gemini: true })),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.llm_context) {
+        return { resp, data, latencyMs: Math.round(performance.now() - t0) };
+      }
+
+      const fallbackReasons = [];
+      for (const slot of userSlots) {
+        if (slot.prov === "gemini") {
+          const directRes = await callGeminiDirectInBrowser(slot.key, data.llm_context);
+          if (directRes.ok) {
+            data.reply = directRes.text;
+            data.engine = directRes.model;
+            data.fallback_reason = null;
+            return { resp, data, latencyMs: Math.round(performance.now() - t0) };
+          }
+          fallbackReasons.push(`Gemini: ${directRes.error}`);
+        } else if (slot.prov === "groq" && !imagePayload) {
+          const groqResp = await fetch("/api/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(
+              buildBasePayload({
+                primary_api_key: slot.key,
+                primary_provider: "groq",
+                api_key: slot.key,
+                provider: "groq",
+              })
+            ),
+          });
+          const groqData = await groqResp.json().catch(() => ({}));
+          if (groqResp.ok && groqData.engine === "groq") {
+            return { resp: groqResp, data: groqData, latencyMs: Math.round(performance.now() - t0) };
+          }
+          if (groqData.fallback_reason) fallbackReasons.push(groqData.fallback_reason);
+        }
+      }
+
+      data.engine = "local-nlp";
+      if (fallbackReasons.length) {
+        data.fallback_reason = fallbackReasons.join(" | ");
+      }
+      return { resp, data, latencyMs: Math.round(performance.now() - t0) };
+    }
+
     const activeKey = pKey || bKey || undefined;
     const activeProvider = pKey
       ? state.apiSettings.primaryProvider || "auto"
@@ -1617,26 +1811,14 @@
         ? state.apiSettings.backupProvider || "auto"
         : "auto";
 
-    const bodyPayload = {
-      message,
-      mode,
-      history: historyPayload,
-      client_datetime: getClientDatetime(),
+    const bodyPayload = buildBasePayload({
       primary_api_key: pKey || undefined,
       primary_provider: state.apiSettings.primaryProvider || "auto",
       backup_api_key: bKey || undefined,
       backup_provider: state.apiSettings.backupProvider || "auto",
       api_key: activeKey,
       provider: activeProvider,
-    };
-
-    if (imagePayload) {
-      bodyPayload.image = {
-        mime_type: imagePayload.mime_type,
-        data_base64: imagePayload.data_base64,
-        filename: imagePayload.filename,
-      };
-    }
+    });
 
     const resp = await fetch("/api/chat", {
       method: "POST",
@@ -1713,9 +1895,12 @@
 
       if (assistantMsg.engine && assistantMsg.engine !== "local-nlp") {
         els.engineIndicator.textContent = assistantMsg.engine;
-      } else if (data.fallback_reason) {
+        els.engineIndicator.title = `Active Engine: ${assistantMsg.engine}`;
+      } else {
         els.engineIndicator.textContent = "Local NLP";
-        showToast(`LLM fallback: ${data.fallback_reason}`, true);
+        els.engineIndicator.title = data.fallback_reason
+          ? `Local NLP (${data.fallback_reason})`
+          : "Local NLP Ready";
       }
 
       session.messages.push(assistantMsg);
@@ -1806,9 +1991,12 @@
 
       if (assistantMsg.engine && assistantMsg.engine !== "local-nlp") {
         els.engineIndicator.textContent = assistantMsg.engine;
-      } else if (data.fallback_reason) {
+        els.engineIndicator.title = `Active Engine: ${assistantMsg.engine}`;
+      } else {
         els.engineIndicator.textContent = "Local NLP";
-        showToast(`LLM fallback: ${data.fallback_reason}`, true);
+        els.engineIndicator.title = data.fallback_reason
+          ? `Local NLP (${data.fallback_reason})`
+          : "Local NLP Ready";
       }
 
       session.messages.push(assistantMsg);

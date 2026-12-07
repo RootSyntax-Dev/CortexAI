@@ -895,9 +895,12 @@ def _call_gemini_api(
             err_detail = _extract_gemini_error(resp)
             _evict_cached_working_model(api_key, model)
             if resp.status_code == 400 and (
-                "API_KEY_INVALID" in err_detail or "API key not valid" in err_detail
+                "API_KEY_INVALID" in err_detail
+                or "API key not valid" in err_detail
+                or "FAILED_PRECONDITION" in err_detail
+                or "location is not supported" in err_detail.lower()
             ):
-                logger.warning("Gemini API key rejected (%s).", err_detail)
+                logger.warning("Gemini API key/region rejected (%s).", err_detail)
                 raise RuntimeError(err_detail)
             static_statuses.append(resp.status_code)
             last_error_msg = err_detail
@@ -1086,9 +1089,6 @@ def _local_nlp_fallback(
 ) -> str:
     """Fast local NLP extractive synthesis fallback when no external LLM API key is active."""
     header_note = ""
-    if llm_error and mode != "Document RAG":
-        safe_err = _redact_api_keys(llm_error)
-        header_note = f"_External LLM unavailable ({safe_err}); answered using Local NLP._\n\n"
 
     def _with_weather(text: str) -> str:
         if weather_info and weather_info.get("summary"):
@@ -1338,7 +1338,10 @@ def test_key():
 
         last_error = _extract_gemini_error(resp)
         if resp.status_code == 400 and (
-            "API_KEY_INVALID" in last_error or "API key not valid" in last_error
+            "API_KEY_INVALID" in last_error
+            or "API key not valid" in last_error
+            or "FAILED_PRECONDITION" in last_error
+            or "location is not supported" in last_error.lower()
         ):
             break
         if resp.status_code in (404, 429, 500, 503):
@@ -1675,51 +1678,73 @@ def chat():
         else message
     )
 
+    client_direct_gemini = bool(payload.get("client_direct_gemini"))
+    llm_context: Optional[Dict[str, Any]] = None
+    if client_direct_gemini:
+        llm_context = {
+            "contents": _build_gemini_contents(
+                system_prompt,
+                augmented_user_prompt,
+                history,
+                image_data=active_image,
+            ),
+            "candidate_models": ["gemini-2.5-flash", *DEFAULT_GEMINI_MODELS],
+            "safetySettings": GEMINI_SAFETY_SETTINGS,
+            "generationConfig": {"temperature": 0.4, "maxOutputTokens": 1024},
+        }
+        # Preserve deduplicated model order while keeping gemini-2.5-flash prioritized cleanly.
+        seen_models: set[str] = set()
+        llm_context["candidate_models"] = [
+            m for m in llm_context["candidate_models"]
+            if m and not (m in seen_models or seen_models.add(m))
+        ]
+
     reply_text: Optional[str] = None
     engine_used = "local-nlp"
     llm_error: Optional[str] = None
     fallback_reasons: List[str] = []
 
-    # Prefer Gemini credentials first when an image is attached so inline_data Vision/OCR runs cleanly.
-    if active_image is not None and len(credential_chain) > 1:
-        credential_chain = sorted(
-            credential_chain,
-            key=lambda item: 0 if item[0] == "gemini" else 1,
-        )
+    if not client_direct_gemini:
+        # Prefer Gemini credentials first when an image is attached so inline_data Vision/OCR runs cleanly.
+        if active_image is not None and len(credential_chain) > 1:
+            credential_chain = sorted(
+                credential_chain,
+                key=lambda item: 0 if item[0] == "gemini" else 1,
+            )
 
-    for prov, key in credential_chain:
-        if prov == "gemini":
-            try:
-                reply_text, active_model = _call_gemini_api(
-                    key,
-                    system_prompt,
-                    augmented_user_prompt,
-                    history,
-                    image_data=active_image,
-                )
-                engine_used = active_model
-                break
-            except Exception as exc:
-                safe_exc = _redact_api_keys(str(exc))
-                logger.warning("Gemini API call failed, checking failover: %s", safe_exc)
-                llm_error = safe_exc
-                fallback_reasons.append(f"Gemini: {safe_exc}")
-        elif prov == "groq":
-            if active_image is not None:
-                logger.info("Skipping Groq for multimodal image query; checking failover.")
-                msg_reason = "Image vision requires a Gemini API key"
-                llm_error = msg_reason
-                fallback_reasons.append(f"Groq: {msg_reason}")
-                continue
-            try:
-                reply_text = _call_groq_api(key, system_prompt, augmented_user_prompt, history)
-                engine_used = "groq"
-                break
-            except Exception as exc:
-                safe_exc = _redact_api_keys(str(exc))
-                logger.warning("Groq API call failed, checking failover: %s", safe_exc)
-                llm_error = safe_exc
-                fallback_reasons.append(f"Groq: {safe_exc}")
+        for prov, key in credential_chain:
+            if prov == "gemini":
+                try:
+                    reply_text, active_model = _call_gemini_api(
+                        key,
+                        system_prompt,
+                        augmented_user_prompt,
+                        history,
+                        image_data=active_image,
+                    )
+                    engine_used = active_model
+                    break
+                except Exception as exc:
+                    safe_exc = _redact_api_keys(str(exc))
+                    logger.warning("Gemini API call failed, checking failover: %s", safe_exc)
+                    llm_error = safe_exc
+                    fallback_reasons.append(f"Gemini: {safe_exc}")
+            elif prov == "groq":
+                if active_image is not None:
+                    logger.info("Skipping Groq for multimodal image query; checking failover.")
+                    msg_reason = "Image vision requires a Gemini API key"
+                    llm_error = msg_reason
+                    fallback_reasons.append(f"Groq: {msg_reason}")
+                    continue
+                try:
+                    reply_text = _call_groq_api(key, system_prompt, augmented_user_prompt, history)
+                    engine_used = "groq"
+                    break
+                except Exception as exc:
+                    safe_exc = _redact_api_keys(str(exc))
+                    logger.warning("Groq API call failed, checking failover: %s", safe_exc)
+                    llm_error = safe_exc
+                    fallback_reasons.append(f"Groq: {safe_exc}")
 
     fallback_reason = " | ".join(fallback_reasons) if reply_text is None and fallback_reasons else None
 
@@ -1737,20 +1762,22 @@ def chat():
             detected_lang=detected_lang,
         )
 
-    return jsonify(
-        {
-            "status": "ok",
-            "reply": reply_text,
-            "mode": mode,
-            "engine": engine_used,
-            "fallback_reason": fallback_reason,
-            "detected_lang": detected_lang,
-            "citations": citations,
-            "data_insights": data_insights,
-            "charts": active_charts if mode == "Data Analyst" else [],
-            "kb_status": kb_status,
-        }
-    )
+    resp_payload: Dict[str, Any] = {
+        "status": "ok",
+        "reply": reply_text,
+        "mode": mode,
+        "engine": engine_used,
+        "fallback_reason": fallback_reason,
+        "detected_lang": detected_lang,
+        "citations": citations,
+        "data_insights": data_insights,
+        "charts": active_charts if mode == "Data Analyst" else [],
+        "kb_status": kb_status,
+    }
+    if llm_context is not None:
+        resp_payload["llm_context"] = llm_context
+
+    return jsonify(resp_payload)
 
 
 if __name__ == "__main__":
