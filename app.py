@@ -638,15 +638,55 @@ def _redact_api_keys(text: str) -> str:
 
 
 def _extract_gemini_error(resp: requests.Response) -> str:
-    """Extract a clean error message from a Gemini HTTP error response without leaking URLs/keys."""
+    """Extract a clean short error reason from a Gemini HTTP error response without leaking URLs/keys."""
     err_msg = ""
+    err_reason = ""
     try:
-        err_msg = str((resp.json().get("error") or {}).get("message", "") or "").strip()
+        err_obj = resp.json().get("error") or {}
+        if isinstance(err_obj, dict):
+            err_msg = str(err_obj.get("message", "") or "").strip()
+            details = err_obj.get("details") or []
+            if isinstance(details, list) and details and isinstance(details[0], dict):
+                err_reason = str(details[0].get("reason", "") or "").strip()
+            if not err_reason:
+                err_reason = str(err_obj.get("status", "") or "").strip()
     except Exception:
         err_msg = ""
+
+    if resp.status_code == 429 and not err_reason:
+        err_reason = "Quota Exceeded"
+    elif resp.status_code == 404 and not err_reason:
+        err_reason = "Model Not Found"
+
     if not err_msg:
         err_msg = str(getattr(resp, "reason", "") or "Request failed").strip()
-    return _redact_api_keys(f"HTTP {resp.status_code}: {err_msg}")
+
+    if err_reason and err_reason not in err_msg:
+        formatted = f"{resp.status_code} {err_reason}: {err_msg}"
+    else:
+        formatted = f"{resp.status_code}: {err_msg}"
+    return _redact_api_keys(formatted)
+
+
+def _extract_groq_error(resp: requests.Response) -> str:
+    """Extract a clean short error reason from a Groq HTTP error response."""
+    err_msg = ""
+    err_code = ""
+    try:
+        err_obj = resp.json().get("error") or {}
+        if isinstance(err_obj, dict):
+            err_msg = str(err_obj.get("message", "") or "").strip()
+            err_code = str(err_obj.get("code", "") or err_obj.get("type", "") or "").strip()
+    except Exception:
+        err_msg = ""
+
+    if resp.status_code == 429 and not err_code:
+        err_code = "Quota Exceeded"
+    if not err_msg:
+        err_msg = str(getattr(resp, "reason", "") or "Request failed").strip()
+
+    formatted = f"{resp.status_code} {err_code}: {err_msg}" if err_code else f"{resp.status_code}: {err_msg}"
+    return _redact_api_keys(formatted)
 
 
 def _build_gemini_contents(
@@ -866,16 +906,23 @@ def _call_groq_api(
         "max_tokens": 1200,
     }
 
-    resp = requests.post(
-        url,
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-        },
-        json=payload,
-        timeout=25,
-    )
-    resp.raise_for_status()
+    try:
+        resp = requests.post(
+            url,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            },
+            json=payload,
+            timeout=25,
+        )
+    except requests.exceptions.Timeout as exc:
+        raise RuntimeError("Groq request timed out") from exc
+    except requests.RequestException as exc:
+        raise RuntimeError(_redact_api_keys(str(exc))) from exc
+
+    if resp.status_code >= 400:
+        raise RuntimeError(_extract_groq_error(resp))
     data = resp.json()
 
     choices = data.get("choices") or []
@@ -1135,6 +1182,117 @@ def index():
 def health():
     """Lightweight health check endpoint for Render and monitoring."""
     return jsonify({"status": "ok", "service": "CortexAI"})
+
+
+@app.route("/api/test-key", methods=["POST"])
+def test_key():
+    """Verify a Gemini or Groq API key directly against fast chat models."""
+    payload = request.get_json(silent=True) or {}
+    raw_key = str(payload.get("api_key") or "").strip()
+    if not raw_key:
+        return jsonify({"status": "error", "ok": False, "error": "API key is empty."}), 400
+
+    provider, resolved_key = _resolve_llm_credentials(raw_key, payload.get("provider"))
+    if not resolved_key:
+        return jsonify({"status": "error", "ok": False, "error": "Invalid API key."}), 400
+
+    if provider == "groq":
+        model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+        try:
+            resp = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {resolved_key}",
+                },
+                json={
+                    "model": model,
+                    "messages": [{"role": "user", "content": "Reply OK"}],
+                    "max_tokens": 8,
+                    "temperature": 0,
+                },
+                timeout=(6, 6),
+            )
+            if resp.status_code >= 400:
+                return jsonify(
+                    {
+                        "status": "error",
+                        "ok": False,
+                        "provider": "groq",
+                        "error": _extract_groq_error(resp),
+                    }
+                )
+            return jsonify(
+                {
+                    "status": "ok",
+                    "ok": True,
+                    "provider": "groq",
+                    "model": model,
+                    "message": f"Connected ({model})",
+                }
+            )
+        except requests.exceptions.Timeout:
+            return jsonify(
+                {"status": "error", "ok": False, "provider": "groq", "error": "Request timed out"}
+            )
+        except requests.RequestException as exc:
+            return jsonify(
+                {
+                    "status": "error",
+                    "ok": False,
+                    "provider": "groq",
+                    "error": _redact_api_keys(str(exc)),
+                }
+            )
+
+    # Test Gemini against fast chat models
+    test_models = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": resolved_key,
+    }
+    test_payload = {
+        "contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}],
+        "generationConfig": {"maxOutputTokens": 8, "temperature": 0},
+    }
+    last_error = "Unable to connect to Gemini API."
+
+    for model in test_models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        try:
+            resp = requests.post(url, headers=headers, json=test_payload, timeout=(6, 6))
+        except requests.exceptions.Timeout:
+            last_error = f"{model} timed out"
+            continue
+        except requests.RequestException as exc:
+            last_error = _redact_api_keys(str(exc))
+            continue
+
+        if resp.status_code == 200:
+            _set_cached_working_model(resolved_key, model)
+            return jsonify(
+                {
+                    "status": "ok",
+                    "ok": True,
+                    "provider": "gemini",
+                    "model": model,
+                    "message": f"Connected ({model})",
+                }
+            )
+
+        last_error = _extract_gemini_error(resp)
+        if resp.status_code in (404, 429, 500, 503):
+            continue
+        break
+
+    return jsonify(
+        {
+            "status": "error",
+            "ok": False,
+            "provider": "gemini",
+            "error": last_error,
+        }
+    )
 
 
 @app.route("/api/upload", methods=["POST"])
@@ -1459,6 +1617,7 @@ def chat():
     reply_text: Optional[str] = None
     engine_used = "local-nlp"
     llm_error: Optional[str] = None
+    fallback_reasons: List[str] = []
 
     # Prefer Gemini credentials first when an image is attached so inline_data Vision/OCR runs cleanly.
     if active_image is not None and len(credential_chain) > 1:
@@ -1482,11 +1641,14 @@ def chat():
             except Exception as exc:
                 safe_exc = _redact_api_keys(str(exc))
                 logger.warning("Gemini API call failed, checking failover: %s", safe_exc)
-                llm_error = "Gemini service temporarily unavailable"
+                llm_error = safe_exc
+                fallback_reasons.append(f"Gemini: {safe_exc}")
         elif prov == "groq":
             if active_image is not None:
                 logger.info("Skipping Groq for multimodal image query; checking failover.")
-                llm_error = "Image vision requires a Gemini API key"
+                msg_reason = "Image vision requires a Gemini API key"
+                llm_error = msg_reason
+                fallback_reasons.append(f"Groq: {msg_reason}")
                 continue
             try:
                 reply_text = _call_groq_api(key, system_prompt, augmented_user_prompt, history)
@@ -1495,7 +1657,10 @@ def chat():
             except Exception as exc:
                 safe_exc = _redact_api_keys(str(exc))
                 logger.warning("Groq API call failed, checking failover: %s", safe_exc)
-                llm_error = "Groq service temporarily unavailable"
+                llm_error = safe_exc
+                fallback_reasons.append(f"Groq: {safe_exc}")
+
+    fallback_reason = " | ".join(fallback_reasons) if reply_text is None and fallback_reasons else None
 
     if reply_text is None:
         reply_text = _local_nlp_fallback(
@@ -1517,6 +1682,7 @@ def chat():
             "reply": reply_text,
             "mode": mode,
             "engine": engine_used,
+            "fallback_reason": fallback_reason,
             "detected_lang": detected_lang,
             "citations": citations,
             "data_insights": data_insights,

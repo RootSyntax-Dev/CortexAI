@@ -79,6 +79,8 @@
     backupEyeBtn: document.getElementById("backup-eye-btn"),
     backupClearBtn: document.getElementById("backup-clear-btn"),
     backupSlotStatus: document.getElementById("backup-slot-status"),
+    testKeyResult: document.getElementById("test-key-result"),
+    testConnectionBtn: document.getElementById("test-connection-btn"),
     clearAllKeysBtn: document.getElementById("clear-all-keys-btn"),
     toastContainer: document.getElementById("toast-container"),
   };
@@ -334,6 +336,18 @@
     syncApiUi();
   }
 
+  function clearTestDiagnostics() {
+    [els.primarySlotStatus, els.backupSlotStatus].forEach((badge) => {
+      if (!badge) return;
+      badge.classList.remove("is-connected", "is-error");
+    });
+    if (els.testKeyResult) {
+      els.testKeyResult.hidden = true;
+      els.testKeyResult.textContent = "";
+      els.testKeyResult.classList.remove("is-ok", "is-error");
+    }
+  }
+
   function syncApiUi() {
     const pKey = state.apiSettings.primaryKey.trim();
     const bKey = state.apiSettings.backupKey.trim();
@@ -347,8 +361,10 @@
     const bLabel = detectProviderLabel(state.apiSettings.backupProvider, bKey);
 
     els.primarySlotStatus.textContent = pLabel;
+    els.primarySlotStatus.classList.remove("is-connected", "is-error");
     els.primarySlotStatus.classList.toggle("is-active", Boolean(pKey));
     els.backupSlotStatus.textContent = bKey ? bLabel.replace("Active", "Backup") : "Not Set";
+    els.backupSlotStatus.classList.remove("is-connected", "is-error");
     els.backupSlotStatus.classList.toggle("is-active", Boolean(bKey));
 
     if (pKey || bKey) {
@@ -365,6 +381,7 @@
 
   function openSettingsModal() {
     syncApiUi();
+    clearTestDiagnostics();
     els.settingsModal.hidden = false;
   }
 
@@ -374,6 +391,88 @@
 
   function toggleKeyVisibility(inputEl) {
     inputEl.type = inputEl.type === "password" ? "text" : "password";
+  }
+
+  async function testApiSlot(apiKey, provider, badgeEl, slotName) {
+    try {
+      const resp = await fetch("/api/test-key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ api_key: apiKey, provider: provider || "auto" }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data.ok) {
+        const badgeText = data.message || `Connected (${data.model || "OK"})`;
+        if (badgeEl) {
+          badgeEl.textContent = badgeText;
+          badgeEl.classList.remove("is-active", "is-error");
+          badgeEl.classList.add("is-connected");
+        }
+        return { ok: true, line: `${slotName}: ${badgeText}` };
+      }
+      const errMsg = data.error || `HTTP ${resp.status || 400}`;
+      if (badgeEl) {
+        badgeEl.textContent = "Failed";
+        badgeEl.classList.remove("is-active", "is-connected");
+        badgeEl.classList.add("is-error");
+      }
+      return { ok: false, line: `${slotName}: ${errMsg}` };
+    } catch (err) {
+      const errMsg = err?.message || "Network error while testing key.";
+      if (badgeEl) {
+        badgeEl.textContent = "Failed";
+        badgeEl.classList.remove("is-active", "is-connected");
+        badgeEl.classList.add("is-error");
+      }
+      return { ok: false, line: `${slotName}: ${errMsg}` };
+    }
+  }
+
+  async function handleTestConnection() {
+    const slots = [];
+    const pKey = (els.primaryApiKeyInput.value || "").trim();
+    const bKey = (els.backupApiKeyInput.value || "").trim();
+    if (pKey) {
+      slots.push({
+        key: pKey,
+        provider: els.primaryProviderSelect.value || "auto",
+        badge: els.primarySlotStatus,
+        label: "Slot 1",
+      });
+    }
+    if (bKey) {
+      slots.push({
+        key: bKey,
+        provider: els.backupProviderSelect.value || "auto",
+        badge: els.backupSlotStatus,
+        label: "Slot 2",
+      });
+    }
+
+    if (!slots.length) {
+      showToast("Enter an API key in Slot 1 or Slot 2 first.", true);
+      return;
+    }
+
+    clearTestDiagnostics();
+    els.testConnectionBtn.disabled = true;
+    const origLabel = els.testConnectionBtn.textContent;
+    els.testConnectionBtn.textContent = "Testing...";
+
+    try {
+      const results = [];
+      for (const slot of slots) {
+        results.push(await testApiSlot(slot.key, slot.provider, slot.badge, slot.label));
+      }
+      const allOk = results.every((r) => r.ok);
+      els.testKeyResult.textContent = results.map((r) => r.line).join("\n");
+      els.testKeyResult.classList.toggle("is-ok", allOk);
+      els.testKeyResult.classList.toggle("is-error", !allOk);
+      els.testKeyResult.hidden = false;
+    } finally {
+      els.testConnectionBtn.disabled = false;
+      els.testConnectionBtn.textContent = origLabel;
+    }
   }
 
   /* -------------------- Agent Mode Management & Starter Prompts -------------------- */
@@ -1895,6 +1994,7 @@
       state.apiSettings.primaryKey = "";
       state.apiSettings.primaryProvider = "auto";
       saveApiSettings();
+      clearTestDiagnostics();
       showToast("Cleared Primary API key slot.");
     });
 
@@ -1902,8 +2002,13 @@
       state.apiSettings.backupKey = "";
       state.apiSettings.backupProvider = "auto";
       saveApiSettings();
+      clearTestDiagnostics();
       showToast("Cleared Backup API key slot.");
     });
+
+    if (els.testConnectionBtn) {
+      els.testConnectionBtn.addEventListener("click", handleTestConnection);
+    }
 
     els.clearAllKeysBtn.addEventListener("click", () => {
       state.apiSettings = {
@@ -1913,6 +2018,7 @@
         backupKey: "",
       };
       saveApiSettings();
+      clearTestDiagnostics();
       showToast("Cleared both API key slots. Using Local NLP or server .env.");
     });
 
