@@ -100,4 +100,4 @@ CortexAI is pre-configured for low-memory cloud hosting on Render:
 
 ---
 
-Developed with ❤️ by ([@RootSyntax-Dev](https://github.com/RootSyntax-Dev))
+<p align="center">Developed with ❤️ by <strong>RootSyntax-Dev</strong></p>
