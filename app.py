@@ -642,6 +642,54 @@ def _set_cached_working_model(api_key: str, model: str) -> None:
         }
 
 
+DEFAULT_GROQ_MODELS = [
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+    "llama-3.3-70b-versatile",
+    "llama-3.1-8b-instant",
+]
+EXCLUDED_GROQ_MODEL_SUBSTRINGS = (
+    "whisper",
+    "orpheus",
+    "prompt-guard",
+    "safeguard",
+    "guard",
+    "tts",
+    "embed",
+)
+WORKING_GROQ_MODEL_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+def _get_cached_groq_model(api_key: str) -> Optional[str]:
+    key = f"groq:{_cache_key_for_api_key(api_key)}"
+    with _model_cache_lock:
+        entry = WORKING_GROQ_MODEL_CACHE.get(key)
+        if not entry:
+            return None
+        if time.time() >= float(entry.get("expires_at", 0.0)):
+            WORKING_GROQ_MODEL_CACHE.pop(key, None)
+            return None
+        return entry.get("model")
+
+
+def _set_cached_groq_model(api_key: str, model: str) -> None:
+    key = f"groq:{_cache_key_for_api_key(api_key)}"
+    with _model_cache_lock:
+        WORKING_GROQ_MODEL_CACHE[key] = {
+            "model": model,
+            "expires_at": time.time() + WORKING_MODEL_TTL_SECONDS,
+        }
+
+
+def _evict_cached_groq_model(api_key: str, model: str) -> None:
+    key = f"groq:{_cache_key_for_api_key(api_key)}"
+    with _model_cache_lock:
+        entry = WORKING_GROQ_MODEL_CACHE.get(key)
+        if entry and entry.get("model") == model:
+            WORKING_GROQ_MODEL_CACHE.pop(key, None)
+
+
 def _evict_cached_working_model(api_key: str, model: str) -> None:
     key = _cache_key_for_api_key(api_key)
     with _model_cache_lock:
@@ -944,15 +992,77 @@ def _call_gemini_api(
     raise ValueError("No working Gemini model found.")
 
 
+def _discover_groq_models(api_key: str, exclude: set[str]) -> List[str]:
+    """Query Groq's /models endpoint and return eligible chat models when defaults fail."""
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        return []
+    try:
+        resp = requests.get(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {clean_key}"},
+            timeout=(10, 15),
+        )
+    except requests.RequestException as exc:
+        raise RuntimeError(_redact_api_keys(str(exc))) from exc
+
+    if resp.status_code >= 400:
+        err_detail = _extract_groq_error(resp)
+        logger.warning("Groq model discovery failed (%s).", err_detail)
+        raise RuntimeError(err_detail)
+
+    models = resp.json().get("data") or []
+    discovered: List[str] = []
+    for entry in models:
+        if not isinstance(entry, dict):
+            continue
+        model_id = str(entry.get("id") or "").strip()
+        lower_id = model_id.lower()
+        if not model_id or model_id in exclude:
+            continue
+        if any(bad in lower_id for bad in EXCLUDED_GROQ_MODEL_SUBSTRINGS):
+            continue
+        discovered.append(model_id)
+
+    def _groq_priority(mid: str) -> Tuple[int, str]:
+        ml = mid.lower()
+        if "qwen" in ml:
+            return (0, ml)
+        if "llama" in ml:
+            return (1, ml)
+        if "gpt-oss" in ml:
+            return (2, ml)
+        return (3, ml)
+
+    discovered.sort(key=_groq_priority)
+    return discovered[:4]
+
+
 def _call_groq_api(
     api_key: str,
     system_prompt: str,
     user_prompt: str,
     history: List[Dict[str, Any]],
-) -> str:
-    model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
-    url = "https://api.groq.com/openai/v1/chat/completions"
+    max_tokens: int = 1200,
+    temperature: float = 0.4,
+    return_model: bool = False,
+) -> Any:
+    api_key = (api_key or "").strip()
+    if not api_key:
+        raise ValueError("Groq API key is empty.")
 
+    cached_model = _get_cached_groq_model(api_key)
+    env_model = (os.getenv("GROQ_MODEL") or "").strip()
+    candidate_models: List[str] = []
+    for name in (
+        ([cached_model] if cached_model else [])
+        + ([env_model] if env_model else [])
+        + DEFAULT_GROQ_MODELS
+    ):
+        if name and name not in candidate_models:
+            candidate_models.append(name)
+
+    url = "https://api.groq.com/openai/v1/chat/completions"
     messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
     for turn in history[-MAX_HISTORY_TURNS:]:
         role = "assistant" if turn.get("role") in ("assistant", "model") else "user"
@@ -961,40 +1071,81 @@ def _call_groq_api(
             messages.append({"role": role, "content": text})
 
     messages.append({"role": "user", "content": user_prompt})
-
-    payload = {
-        "model": model,
-        "messages": messages,
-        "temperature": 0.4,
-        "max_tokens": 1200,
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
     }
 
-    try:
-        resp = requests.post(
-            url,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {api_key}",
-            },
-            json=payload,
-            timeout=25,
-        )
-    except requests.exceptions.Timeout as exc:
-        raise RuntimeError("Groq request timed out") from exc
-    except requests.RequestException as exc:
-        raise RuntimeError(_redact_api_keys(str(exc))) from exc
+    last_error_msg: Optional[str] = None
+    last_exc: Optional[Exception] = None
+    tried: set[str] = set()
+    static_statuses: List[int] = []
 
-    if resp.status_code >= 400:
-        raise RuntimeError(_extract_groq_error(resp))
-    data = resp.json()
+    def _try_groq_model(model: str) -> Optional[str]:
+        nonlocal last_error_msg, last_exc
+        payload = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=(10, 20))
+        except requests.exceptions.Timeout as exc:
+            last_exc = exc
+            _evict_cached_groq_model(api_key, model)
+            logger.warning("Groq model '%s' timed out; trying next model.", model)
+            return None
+        except requests.RequestException as exc:
+            _evict_cached_groq_model(api_key, model)
+            raise RuntimeError(_redact_api_keys(str(exc))) from exc
 
-    choices = data.get("choices") or []
-    if not choices:
-        raise ValueError("Groq API returned no choices.")
-    text = (choices[0].get("message") or {}).get("content", "").strip()
-    if not text:
-        raise ValueError("Groq API returned an empty response.")
-    return text
+        if resp.status_code in (400, 404, 429, 500, 503):
+            err_detail = _extract_groq_error(resp)
+            _evict_cached_groq_model(api_key, model)
+            static_statuses.append(resp.status_code)
+            last_error_msg = err_detail
+            logger.warning("Groq model '%s' failed (%s); trying next model.", model, err_detail)
+            return None
+
+        if resp.status_code >= 400:
+            err_detail = _extract_groq_error(resp)
+            _evict_cached_groq_model(api_key, model)
+            raise RuntimeError(err_detail)
+
+        data = resp.json()
+        choices = data.get("choices") or []
+        if not choices:
+            last_error_msg = f"Groq model '{model}' returned no choices."
+            return None
+        msg_obj = choices[0].get("message") or {}
+        text = str(msg_obj.get("content") or "").strip()
+        if not text:
+            last_error_msg = f"Groq model '{model}' returned empty content."
+            return None
+        _set_cached_groq_model(api_key, model)
+        return text
+
+    for model in candidate_models:
+        tried.add(model)
+        result_text = _try_groq_model(model)
+        if result_text is not None:
+            return (result_text, model) if return_model else result_text
+
+    if 404 in static_statuses or 400 in static_statuses:
+        discovered_models = _discover_groq_models(api_key, exclude=tried)
+        for discovered_model in discovered_models:
+            logger.info("Trying discovered Groq fallback model: %s", discovered_model)
+            tried.add(discovered_model)
+            result_text = _try_groq_model(discovered_model)
+            if result_text is not None:
+                return (result_text, discovered_model) if return_model else result_text
+
+    if last_error_msg is not None:
+        raise RuntimeError(last_error_msg)
+    if last_exc is not None:
+        raise RuntimeError("Groq request timed out") from last_exc
+    raise ValueError("No working Groq model found.")
 
 
 def _extract_top_sentences(query: str, citations: List[Dict[str, Any]], limit: int = 3) -> List[str]:
@@ -1253,45 +1404,26 @@ def test_key():
         return jsonify({"status": "error", "ok": False, "error": "Invalid API key."}), 400
 
     if provider == "groq":
-        model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
         try:
-            resp = requests.post(
-                "https://api.groq.com/openai/v1/chat/completions",
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {resolved_key}",
-                },
-                json={
-                    "model": model,
-                    "messages": [{"role": "user", "content": "Reply OK"}],
-                    "max_tokens": 8,
-                    "temperature": 0,
-                },
-                timeout=(10, 15),
+            _, active_groq_model = _call_groq_api(
+                resolved_key,
+                "Reply briefly.",
+                "Reply OK",
+                [],
+                max_tokens=128,
+                temperature=0,
+                return_model=True,
             )
-            if resp.status_code >= 400:
-                return jsonify(
-                    {
-                        "status": "error",
-                        "ok": False,
-                        "provider": "groq",
-                        "error": _extract_groq_error(resp),
-                    }
-                )
             return jsonify(
                 {
                     "status": "ok",
                     "ok": True,
                     "provider": "groq",
-                    "model": model,
-                    "message": f"Connected: {model}",
+                    "model": active_groq_model,
+                    "message": f"Connected: {active_groq_model}",
                 }
             )
-        except requests.exceptions.Timeout:
-            return jsonify(
-                {"status": "error", "ok": False, "provider": "groq", "error": "Request timed out"}
-            )
-        except requests.RequestException as exc:
+        except Exception as exc:
             return jsonify(
                 {
                     "status": "error",
